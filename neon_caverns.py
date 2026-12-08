@@ -172,3 +172,224 @@ class SaveData:
             self.save()
 
 
+# ============================================================================
+# PART A - GAME LOGIC AND ENTITIES
+# ============================================================================
+
+
+class Obstacle:
+    """A rectangular rock in the cavern."""
+
+    def __init__(self, x, y, width, height, color=None):
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.left = x
+        self.top = y
+        self.right = x + width
+        self.bottom = y + height
+        self.color = color or random.choice(("#172849", "#1b2d50", "#20365c"))
+        self.highlight = random.choice(("#31517f", "#3b5d8c", "#4a6994"))
+
+    def rectangle(self):
+        return self.left, self.top, self.right, self.bottom
+
+
+class Particle:
+    """A small dot used for explosions and movement effects."""
+
+    def __init__(self, x, y, color, vx=0, vy=0, life=0.5, size=3):
+        self.x = x
+        self.y = y
+        self.color = color
+        self.vx = vx
+        self.vy = vy
+        self.life = life
+        self.max_life = life
+        self.size = size
+
+    def update(self, dt):
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.vx *= 0.96 ** (dt * 60)
+        self.vy *= 0.96 ** (dt * 60)
+        self.life -= dt
+
+
+class FloatingText:
+    """A short message that rises above an object and then disappears."""
+
+    def __init__(self, x, y, message, color=WHITE, life=0.7):
+        self.x = x
+        self.y = y
+        self.message = str(message)
+        self.color = color
+        self.life = life
+        self.max_life = life
+
+    def update(self, dt):
+        self.y -= 28 * dt
+        self.life -= dt
+
+
+class Barrel:
+    """An explosive barrel that can be destroyed by player bullets."""
+
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+        self.radius = 17
+        self.health = 35
+        self.dead = False
+        self.flash = 0
+
+    def update(self, dt):
+        self.flash = max(0, self.flash - dt)
+
+
+class Projectile:
+    """A bullet fired by the player or by an enemy."""
+
+    def __init__(self, x, y, vx, vy, damage, team="player", color=CYAN,
+                 radius=5, life=1.8):
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.damage = damage
+        self.team = team
+        self.color = color
+        self.radius = radius
+        self.life = life
+        self.dead = False
+
+    def update(self, dt):
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.life -= dt
+        if self.life <= 0:
+            self.dead = True
+
+
+class Pickup:
+    """An experience crystal or a health pack left by an enemy."""
+
+    def __init__(self, x, y, kind="xp", amount=1):
+        self.x = x
+        self.y = y
+        self.kind = kind
+        self.amount = amount
+        self.radius = 7 if kind == "xp" else 9
+        self.phase = random.random() * math.tau
+
+    @property
+    def color(self):
+        if self.kind == "health":
+            return GREEN
+        return CYAN
+
+    def update(self, dt):
+        self.phase += dt * 3
+
+
+class Player:
+    """The character controlled by the player."""
+
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+        self.radius = 15
+
+        self.max_health = 100
+        self.health = 100
+        self.speed = 245
+        self.damage = 18
+        self.fire_rate = 3.6
+        self.bullet_speed = 620
+        self.bullet_count = 1
+        self.cooldown = 0
+        self.invulnerable = 0
+        self.dash_cooldown = 0
+        self.dash_time = 0
+        self.dash_x = 0
+        self.dash_y = 0
+
+        self.level = 1
+        self.xp = 0
+        self.next_xp = 20
+
+        self.facing = 0
+        self.dead = False
+
+        # NOVA is charged by defeating enemies and can clear some space.
+        self.nova_charge = 0
+
+    def add_xp(self, amount):
+        self.xp += amount
+        if self.xp >= self.next_xp:
+            self.xp -= self.next_xp
+            self.level += 1
+            self.next_xp = int(self.next_xp * 1.35 + 8)
+            return True
+        return False
+
+    def heal(self, amount):
+        self.health = min(self.max_health, self.health + amount)
+
+    def take_damage(self, amount):
+        if self.invulnerable > 0:
+            return False
+        self.health -= amount
+        self.invulnerable = 0.8
+        if self.health <= 0:
+            self.health = 0
+            self.dead = True
+        return True
+
+    def update_timers(self, dt):
+        self.cooldown = max(0, self.cooldown - dt)
+        self.invulnerable = max(0, self.invulnerable - dt)
+        self.dash_cooldown = max(0, self.dash_cooldown - dt)
+        self.dash_time = max(0, self.dash_time - dt)
+
+    def start_dash(self, dx, dy):
+        if self.dash_cooldown > 0:
+            return False
+        dx, dy = normalize(dx, dy)
+        if dx == 0 and dy == 0:
+            return False
+        self.dash_x = dx
+        self.dash_y = dy
+        self.dash_time = 0.16
+        self.dash_cooldown = 1.25
+        self.invulnerable = max(self.invulnerable, 0.22)
+        return True
+
+    def shoot(self, aim_x, aim_y, projectiles):
+        if self.cooldown > 0:
+            return
+        dx = aim_x - self.x
+        dy = aim_y - self.y
+        dx, dy = normalize(dx, dy)
+        if dx == 0 and dy == 0:
+            return
+
+        self.facing = math.atan2(dy, dx)
+        self.cooldown = 1 / max(0.5, self.fire_rate)
+
+        # More than one bullet is an upgrade, so spread them slightly.
+        spread = 0.12
+        start = -(self.bullet_count - 1) / 2
+        for i in range(self.bullet_count):
+            angle = self.facing + (start + i) * spread
+            vx = math.cos(angle) * self.bullet_speed
+            vy = math.sin(angle) * self.bullet_speed
+            projectiles.append(Projectile(
+                self.x + math.cos(angle) * 18,
+                self.y + math.sin(angle) * 18,
+                vx, vy, self.damage,
+                team="player", color=CYAN, radius=5, life=1.7
+            ))
+
+

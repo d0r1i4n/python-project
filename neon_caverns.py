@@ -883,3 +883,326 @@ class GameModel:
     # Player movement and shooting
     # ------------------------------------------------------------------
 
+    def get_movement(self, keys):
+        dx = 0
+        dy = 0
+        if "w" in keys or "up" in keys:
+            dy -= 1
+        if "s" in keys or "down" in keys:
+            dy += 1
+        if "a" in keys or "left" in keys:
+            dx -= 1
+        if "d" in keys or "right" in keys:
+            dx += 1
+        return normalize(dx, dy)
+
+    def update_player(self, dt, keys, aim_x, aim_y, firing):
+        player = self.player
+        player.update_timers(dt)
+        dx, dy = self.get_movement(keys)
+
+        if "space" in keys and player.dash_cooldown <= 0:
+            if dx == 0 and dy == 0:
+                dx = math.cos(player.facing)
+                dy = math.sin(player.facing)
+            player.start_dash(dx, dy)
+
+        if player.dash_time > 0:
+            move_speed = player.speed * 3.2
+            dx = player.dash_x
+            dy = player.dash_y
+        else:
+            move_speed = player.speed
+
+        player.x, player.y = self.world.move(
+            player.x, player.y,
+            dx * move_speed * dt,
+            dy * move_speed * dt,
+            player.radius
+        )
+
+        if firing:
+            player.shoot(aim_x, aim_y, self.projectiles)
+
+        player.facing = math.atan2(aim_y - player.y, aim_x - player.x)
+
+        if dx or dy:
+            if random.random() < dt * 10:
+                self.particles.append(Particle(
+                    player.x - dx * 10,
+                    player.y - dy * 10,
+                    BLUE,
+                    -dx * 25 + random.uniform(-10, 10),
+                    -dy * 25 + random.uniform(-10, 10),
+                    life=0.22,
+                    size=2
+                ))
+
+    # ------------------------------------------------------------------
+    # Enemy movement and attacks
+    # ------------------------------------------------------------------
+
+    def move_enemy(self, enemy, dx, dy, dt):
+        dx, dy = normalize(dx, dy)
+        speed = enemy.speed
+        step_x = dx * speed * dt
+        step_y = dy * speed * dt
+        new_x, new_y = self.world.move(
+            enemy.x, enemy.y, step_x, step_y, enemy.radius
+        )
+
+        # If a rock blocks the direct path, try moving sideways.
+        if abs(new_x - enemy.x) < 0.01 and abs(new_y - enemy.y) < 0.01:
+            side_x, side_y = -dy, dx
+            new_x, new_y = self.world.move(
+                enemy.x, enemy.y,
+                side_x * speed * dt,
+                side_y * speed * dt,
+                enemy.radius
+            )
+
+        enemy.x = new_x
+        enemy.y = new_y
+
+    def enemy_shoot(self, enemy):
+        dx = self.player.x - enemy.x
+        dy = self.player.y - enemy.y
+        dx, dy = normalize(dx, dy)
+        speed = 260 if enemy.kind != "boss" else 310
+        damage = enemy.damage * 0.7
+        color = ORANGE if enemy.kind == "boss" else PURPLE
+        self.projectiles.append(Projectile(
+            enemy.x + dx * (enemy.radius + 5),
+            enemy.y + dy * (enemy.radius + 5),
+            dx * speed,
+            dy * speed,
+            damage,
+            team="enemy",
+            color=color,
+            radius=6,
+            life=3
+        ))
+
+    def update_enemies(self, dt):
+        for enemy in self.enemies:
+            enemy.update_timers(dt)
+            dx = self.player.x - enemy.x
+            dy = self.player.y - enemy.y
+            distance_to_player = math.hypot(dx, dy)
+            enemy.angle = math.atan2(dy, dx)
+
+            if enemy.kind == "shooter":
+                # Shooters prefer to stay at a medium distance.
+                if distance_to_player > 300:
+                    self.move_enemy(enemy, dx, dy, dt)
+                elif distance_to_player < 190:
+                    self.move_enemy(enemy, -dx, -dy, dt)
+                if enemy.attack_timer <= 0 and distance_to_player < 520:
+                    self.enemy_shoot(enemy)
+                    enemy.attack_timer = 1.8
+
+            elif enemy.kind == "boss":
+                if distance_to_player > 170:
+                    self.move_enemy(enemy, dx, dy, dt)
+                if enemy.attack_timer <= 0 and distance_to_player < 600:
+                    self.enemy_shoot(enemy)
+                    enemy.attack_timer = 1.05
+
+            elif enemy.kind == "bomber":
+                self.move_enemy(enemy, dx, dy, dt)
+                if distance_to_player < 95:
+                    # The bomber explodes once it gets close enough.
+                    self.add_particle(enemy.x, enemy.y, ORANGE, 22, 230)
+                    if distance_to_player < 125:
+                        self.player.take_damage(enemy.damage)
+                    enemy.dead = True
+                    self.enemy_died(enemy)
+                    continue
+
+            else:
+                self.move_enemy(enemy, dx, dy, dt)
+
+            # Touching an enemy hurts the player.
+            if distance_to_player < enemy.radius + self.player.radius:
+                if enemy.contact_timer <= 0:
+                    self.player.take_damage(enemy.damage)
+                    enemy.contact_timer = 0.8
+                    self.add_particle(
+                        self.player.x, self.player.y, RED, 5, 100
+                    )
+
+    # ------------------------------------------------------------------
+    # Projectile collision and enemy damage
+    # ------------------------------------------------------------------
+
+    def update_projectiles(self, dt):
+        for projectile in self.projectiles:
+            projectile.update(dt)
+            if projectile.dead:
+                continue
+
+            if self.world.collides(
+                projectile.x, projectile.y, projectile.radius
+            ):
+                projectile.dead = True
+                self.add_particle(
+                    projectile.x, projectile.y, projectile.color, 3, 70
+                )
+                continue
+
+            if projectile.team == "player":
+                barrel_hit = False
+                for barrel in self.barrels:
+                    if barrel.dead:
+                        continue
+                    if distance(projectile.x, projectile.y, barrel.x, barrel.y) < projectile.radius + barrel.radius:
+                        barrel.health -= projectile.damage
+                        barrel.flash = 0.12
+                        projectile.dead = True
+                        barrel_hit = True
+                        self.add_particle(projectile.x, projectile.y, ORANGE, 4, 70)
+                        if barrel.health <= 0:
+                            self.explode_barrel(barrel)
+                        break
+
+                if barrel_hit:
+                    continue
+
+                for enemy in self.enemies:
+                    if enemy.dead:
+                        continue
+                    hit_distance = distance(
+                        projectile.x, projectile.y, enemy.x, enemy.y
+                    )
+                    if hit_distance < projectile.radius + enemy.radius:
+                        died = enemy.take_damage(projectile.damage)
+                        self.add_float(
+                            enemy.x, enemy.y - enemy.radius,
+                            str(int(projectile.damage)), GOLD
+                        )
+                        projectile.dead = True
+                        self.add_particle(
+                            projectile.x, projectile.y,
+                            projectile.color, 4, 90
+                        )
+                        if died:
+                            self.enemy_died(enemy)
+                        break
+            else:
+                hit_distance = distance(
+                    projectile.x, projectile.y,
+                    self.player.x, self.player.y
+                )
+                if hit_distance < projectile.radius + self.player.radius:
+                    projectile.dead = True
+                    self.player.take_damage(projectile.damage)
+                    self.add_particle(
+                        self.player.x, self.player.y, RED, 6, 110
+                    )
+
+        self.projectiles = [p for p in self.projectiles if not p.dead]
+
+    # ------------------------------------------------------------------
+    # Pickups and particles
+    # ------------------------------------------------------------------
+
+    def update_pickups(self, dt):
+        player = self.player
+        for pickup in self.pickups:
+            pickup.update(dt)
+            dx = player.x - pickup.x
+            dy = player.y - pickup.y
+            distance_to_player = math.hypot(dx, dy)
+
+            # Pickups slowly move towards the player when close enough.
+            if distance_to_player < 145 and distance_to_player > 1:
+                dx, dy = normalize(dx, dy)
+                pickup.x += dx * 300 * dt
+                pickup.y += dy * 300 * dt
+
+            if distance_to_player < player.radius + pickup.radius + 5:
+                if pickup.kind == "xp":
+                    got_level = player.add_xp(pickup.amount)
+                    self.add_float(pickup.x, pickup.y, "+XP", CYAN)
+                    self.score += pickup.amount
+                    if got_level and not self.level_up:
+                        self.start_level_up()
+                elif pickup.kind == "health":
+                    player.heal(pickup.amount)
+                    self.add_float(pickup.x, pickup.y, "+HP", GREEN)
+                    self.show_message("HEALTH RESTORED", 0.8)
+                pickup.amount = 0
+
+        self.pickups = [p for p in self.pickups if p.amount > 0]
+
+    def update_particles(self, dt):
+        for particle in self.particles:
+            particle.update(dt)
+        self.particles = [p for p in self.particles if p.life > 0]
+        if len(self.particles) > 500:
+            self.particles = self.particles[-500:]
+
+    def update_floating_texts(self, dt):
+        for item in self.floating_texts:
+            item.update(dt)
+        self.floating_texts = [
+            item for item in self.floating_texts if item.life > 0
+        ]
+
+    # ------------------------------------------------------------------
+    # Waves and full update
+    # ------------------------------------------------------------------
+
+    def update_wave(self, dt):
+        self.wave_time += dt
+        self.spawn_timer -= dt
+
+        # A boss appears in every fifth wave.
+        if self.wave % BOSS_WAVE == 0 and not self.boss_created:
+            if self.wave_time >= 4:
+                self.spawn_boss()
+
+        if self.spawn_timer <= 0:
+            if len(self.enemies) < 25 and not self.game_over:
+                self.spawn_enemy()
+            self.spawn_timer = max(0.28, 1.5 - self.wave * 0.07)
+
+        # A boss wave stays active until its boss is defeated.
+        if self.wave_time >= WAVE_DURATION:
+            if self.wave % BOSS_WAVE == 0:
+                boss_alive = any(e.is_boss and not e.dead for e in self.enemies)
+                if self.boss_defeated or not boss_alive and self.boss_created:
+                    self.begin_next_wave()
+            else:
+                self.begin_next_wave()
+
+    def update(self, dt, keys, aim_x, aim_y, firing):
+        if self.game_over or self.victory or self.paused or self.level_up:
+            return
+
+        dt = min(dt, 0.05)
+        self.elapsed += dt
+        self.message_time = max(0, self.message_time - dt)
+        self.combo_timer = max(0, self.combo_timer - dt)
+        if self.combo_timer == 0:
+            self.combo = 0
+
+        self.update_player(dt, keys, aim_x, aim_y, firing)
+        self.update_wave(dt)
+        self.update_enemies(dt)
+        self.update_projectiles(dt)
+        self.update_pickups(dt)
+        self.update_particles(dt)
+        self.update_floating_texts(dt)
+        self.update_shockwaves(dt)
+        self.update_barrels(dt)
+
+        self.enemies = [e for e in self.enemies if not e.dead]
+
+        if self.player.dead:
+            self.game_over = True
+
+        if self.wave >= LAST_WAVE and self.victory:
+            self.game_over = False
+
+

@@ -393,3 +393,493 @@ class Player:
             ))
 
 
+class Enemy:
+    """A basic enemy class used for all enemy types.
+
+    Each type changes a few values and has a small difference in behaviour.
+    That is simpler than creating a separate class for every creature.
+    """
+
+    SETTINGS = {
+        "chaser": {
+            "health": 36,
+            "speed": 95,
+            "damage": 10,
+            "radius": 14,
+            "color": PINK,
+            "xp": 4,
+        },
+        "runner": {
+            "health": 19,
+            "speed": 155,
+            "damage": 7,
+            "radius": 10,
+            "color": ORANGE,
+            "xp": 3,
+        },
+        "shooter": {
+            "health": 30,
+            "speed": 75,
+            "damage": 8,
+            "radius": 13,
+            "color": PURPLE,
+            "xp": 5,
+        },
+        "brute": {
+            "health": 145,
+            "speed": 48,
+            "damage": 22,
+            "radius": 23,
+            "color": RED,
+            "xp": 10,
+        },
+        "bomber": {
+            "health": 42,
+            "speed": 118,
+            "damage": 24,
+            "radius": 13,
+            "color": ORANGE,
+            "xp": 6,
+        },
+        "boss": {
+            "health": 650,
+            "speed": 65,
+            "damage": 28,
+            "radius": 39,
+            "color": GOLD,
+            "xp": 80,
+        },
+    }
+
+    def __init__(self, x, y, kind="chaser", wave=1):
+        self.x = x
+        self.y = y
+        self.kind = kind
+        settings = self.SETTINGS[kind]
+
+        scale = 1 + max(0, wave - 1) * 0.12
+        if kind == "boss":
+            scale = 1 + max(0, wave - 5) * 0.18
+
+        self.max_health = settings["health"] * scale
+        self.health = self.max_health
+        self.speed = settings["speed"] * (1 + max(0, wave - 1) * 0.015)
+        self.damage = settings["damage"] * (1 + max(0, wave - 1) * 0.04)
+        self.radius = settings["radius"]
+        self.color = settings["color"]
+        self.xp_value = settings["xp"]
+
+        self.attack_timer = random.uniform(0.5, 1.5)
+        self.contact_timer = 0
+        self.flash = 0
+        self.dead = False
+        self.angle = 0
+        self.age = 0
+
+    @property
+    def is_boss(self):
+        return self.kind == "boss"
+
+    def update_timers(self, dt):
+        self.attack_timer = max(0, self.attack_timer - dt)
+        self.contact_timer = max(0, self.contact_timer - dt)
+        self.flash = max(0, self.flash - dt)
+        self.age += dt
+
+    def take_damage(self, amount):
+        self.health -= amount
+        self.flash = 0.08
+        if self.health <= 0:
+            self.health = 0
+            self.dead = True
+            return True
+        return False
+
+
+# ============================================================================
+# WORLD GENERATION AND COLLISIONS
+# ============================================================================
+
+
+class World:
+    """Creates obstacles and checks whether characters can move."""
+
+    def __init__(self):
+        self.obstacles = []
+        self.generate()
+
+    def generate(self):
+        self.obstacles.clear()
+        center_x = WORLD_WIDTH / 2
+        center_y = WORLD_HEIGHT / 2
+
+        # We do not place rocks directly around the starting position.
+        attempts = 0
+        while len(self.obstacles) < 42 and attempts < 1500:
+            attempts += 1
+            width = random.randint(55, 145)
+            height = random.randint(45, 130)
+            x = random.randint(WALL_SIZE + 70, WORLD_WIDTH - WALL_SIZE - width - 70)
+            y = random.randint(WALL_SIZE + 70, WORLD_HEIGHT - WALL_SIZE - height - 70)
+
+            middle_x = x + width / 2
+            middle_y = y + height / 2
+            if distance(middle_x, middle_y, center_x, center_y) < 260:
+                continue
+
+            rectangle = (x - 25, y - 25, x + width + 25, y + height + 25)
+            overlaps = False
+            for old in self.obstacles:
+                old_rect = old.rectangle()
+                if not (rectangle[2] < old_rect[0] or rectangle[0] > old_rect[2]
+                        or rectangle[3] < old_rect[1] or rectangle[1] > old_rect[3]):
+                    overlaps = True
+                    break
+            if not overlaps:
+                self.obstacles.append(Obstacle(x, y, width, height))
+
+    def collides(self, x, y, radius):
+        if x - radius < WALL_SIZE:
+            return True
+        if y - radius < WALL_SIZE:
+            return True
+        if x + radius > WORLD_WIDTH - WALL_SIZE:
+            return True
+        if y + radius > WORLD_HEIGHT - WALL_SIZE:
+            return True
+
+        for obstacle in self.obstacles:
+            if circle_hits_rectangle(x, y, radius, obstacle.rectangle()):
+                return True
+        return False
+
+    def move(self, x, y, dx, dy, radius):
+        """Move on the X and Y axes separately to slide along rocks."""
+        new_x = x + dx
+        if not self.collides(new_x, y, radius):
+            x = new_x
+
+        new_y = y + dy
+        if not self.collides(x, new_y, radius):
+            y = new_y
+
+        return x, y
+
+    def random_open_position(self, center=None, minimum_distance=0):
+        for _ in range(250):
+            x = random.randint(WALL_SIZE + 80, WORLD_WIDTH - WALL_SIZE - 80)
+            y = random.randint(WALL_SIZE + 80, WORLD_HEIGHT - WALL_SIZE - 80)
+            if center is not None:
+                if distance(x, y, center[0], center[1]) < minimum_distance:
+                    continue
+            if not self.collides(x, y, 24):
+                return x, y
+        return WORLD_WIDTH / 2, WORLD_HEIGHT / 2
+
+
+# ============================================================================
+# GAME RULES AND UPGRADES
+# ============================================================================
+
+
+UPGRADES = [
+    {
+        "name": "STRONGER SHOTS",
+        "description": "Deal 25% more damage.",
+        "key": "damage",
+    },
+    {
+        "name": "FASTER TRIGGER",
+        "description": "Shoot 20% faster.",
+        "key": "fire_rate",
+    },
+    {
+        "name": "QUICK FEET",
+        "description": "Move 12% faster.",
+        "key": "speed",
+    },
+    {
+        "name": "EXTRA PLATING",
+        "description": "Gain 20 maximum health and heal 20.",
+        "key": "health",
+    },
+    {
+        "name": "DOUBLE TAP",
+        "description": "Fire one extra bullet each time.",
+        "key": "bullets",
+    },
+    {
+        "name": "FIELD MEDIC",
+        "description": "Restore 35 health right now.",
+        "key": "heal",
+    },
+    {
+        "name": "HOT AMMO",
+        "description": "Your bullets travel 15% faster.",
+        "key": "bullet_speed",
+    },
+]
+
+
+class GameModel:
+    """All the rules of the game, without any Tkinter drawing code."""
+
+    def __init__(self, difficulty="normal"):
+        self.difficulty = difficulty
+        self.difficulty_scale = {
+            "easy": 0.8,
+            "normal": 1.0,
+            "hard": 1.25,
+        }.get(difficulty, 1.0)
+
+        self.world = World()
+        self.player = Player(WORLD_WIDTH / 2, WORLD_HEIGHT / 2)
+
+        self.enemies = []
+        self.projectiles = []
+        self.pickups = []
+        self.particles = []
+        self.floating_texts = []
+        self.barrels = []
+
+        # Barrels are placed once at the start of a run.
+        for _ in range(9):
+            bx, by = self.world.random_open_position(
+                center=(self.player.x, self.player.y), minimum_distance=220
+            )
+            self.barrels.append(Barrel(bx, by))
+
+        self.wave = 1
+        self.wave_time = 0
+        self.spawn_timer = 1.0
+        self.boss_created = False
+        self.boss_defeated = False
+
+        self.score = 0
+        self.kills = 0
+        self.elapsed = 0
+        self.level_up = False
+        self.upgrade_choices = []
+        self.game_over = False
+        self.victory = False
+        self.paused = False
+
+        self.message = ""
+        self.message_time = 0
+
+        # Small extra systems: a kill combo and a charged special attack.
+        self.combo = 0
+        self.combo_timer = 0
+        self.shockwaves = []
+
+    # ------------------------------------------------------------------
+    # Basic state changes
+    # ------------------------------------------------------------------
+
+    def show_message(self, message, seconds=1.8):
+        self.message = message
+        self.message_time = seconds
+
+    def add_float(self, x, y, message, color=WHITE):
+        self.floating_texts.append(FloatingText(x, y, message, color))
+
+    def add_particle(self, x, y, color, count=8, speed=130):
+        for _ in range(count):
+            angle = random.uniform(0, math.tau)
+            velocity = random.uniform(speed * 0.3, speed)
+            self.particles.append(Particle(
+                x, y, color,
+                math.cos(angle) * velocity,
+                math.sin(angle) * velocity,
+                life=random.uniform(0.2, 0.55),
+                size=random.uniform(2, 4)
+            ))
+
+    def start_level_up(self):
+        self.level_up = True
+        possible = UPGRADES[:]
+        random.shuffle(possible)
+        self.upgrade_choices = possible[:3]
+        self.show_message("LEVEL UP! Choose an upgrade.", 2)
+
+    def choose_upgrade(self, index):
+        if not self.level_up:
+            return
+        if index < 0 or index >= len(self.upgrade_choices):
+            return
+
+        upgrade = self.upgrade_choices[index]
+        key = upgrade["key"]
+        player = self.player
+
+        if key == "damage":
+            player.damage *= 1.25
+        elif key == "fire_rate":
+            player.fire_rate *= 1.2
+        elif key == "speed":
+            player.speed *= 1.12
+        elif key == "health":
+            player.max_health += 20
+            player.heal(20)
+        elif key == "bullets":
+            player.bullet_count = min(5, player.bullet_count + 1)
+        elif key == "heal":
+            player.heal(35)
+        elif key == "bullet_speed":
+            player.bullet_speed *= 1.15
+
+        self.level_up = False
+        self.upgrade_choices = []
+        self.show_message(upgrade["name"], 1.2)
+
+    def begin_next_wave(self):
+        self.wave += 1
+        self.wave_time = 0
+        self.spawn_timer = 0.8
+        self.boss_created = False
+        self.boss_defeated = False
+        self.show_message("WAVE " + str(self.wave), 2)
+
+    # ------------------------------------------------------------------
+    # Explosive barrels
+    # ------------------------------------------------------------------
+
+    def explode_barrel(self, barrel):
+        if barrel.dead:
+            return
+        barrel.dead = True
+        radius = 155
+        self.add_particle(barrel.x, barrel.y, ORANGE, 32, 270)
+        self.shockwaves.append([barrel.x, barrel.y, 0, radius, 0.35])
+        self.add_float(barrel.x, barrel.y - 25, "BOOM!", ORANGE)
+
+        for enemy in self.enemies:
+            if enemy.dead:
+                continue
+            if distance(barrel.x, barrel.y, enemy.x, enemy.y) <= radius:
+                if enemy.take_damage(90):
+                    self.enemy_died(enemy)
+
+        # Standing too close to an exploding barrel is dangerous.
+        if distance(barrel.x, barrel.y, self.player.x, self.player.y) < radius:
+            self.player.take_damage(22)
+
+    def update_barrels(self, dt):
+        for barrel in self.barrels:
+            barrel.update(dt)
+
+    # ------------------------------------------------------------------
+    # Special attack
+    # ------------------------------------------------------------------
+
+    def activate_nova(self):
+        """Damage enemies around the player when the charge bar is full."""
+        if self.player.nova_charge < 100:
+            self.show_message("NOVA IS NOT READY", 0.8)
+            return False
+
+        self.player.nova_charge = 0
+        center_x = self.player.x
+        center_y = self.player.y
+        blast_radius = 270
+        self.shockwaves.append([center_x, center_y, 0, blast_radius, 0.4])
+        self.add_particle(center_x, center_y, CYAN, 45, 320)
+
+        for enemy in self.enemies:
+            if enemy.dead:
+                continue
+            enemy_distance = distance(
+                center_x, center_y, enemy.x, enemy.y
+            )
+            if enemy_distance <= blast_radius:
+                damage = self.player.damage * 4.5
+                if enemy.take_damage(damage):
+                    self.enemy_died(enemy)
+                else:
+                    # The blast also pushes enemies away a little.
+                    dx, dy = normalize(enemy.x - center_x, enemy.y - center_y)
+                    enemy.x, enemy.y = self.world.move(
+                        enemy.x, enemy.y,
+                        dx * 35, dy * 35, enemy.radius
+                    )
+
+        self.show_message("NOVA RELEASED!", 1.5)
+        return True
+
+    def update_shockwaves(self, dt):
+        for wave in self.shockwaves:
+            wave[2] = min(wave[3], wave[2] + 850 * dt)
+            wave[4] -= dt
+        self.shockwaves = [wave for wave in self.shockwaves if wave[4] > 0]
+
+    # ------------------------------------------------------------------
+    # Creating enemies and pickups
+    # ------------------------------------------------------------------
+
+    def choose_enemy_type(self):
+        if self.wave < 2:
+            return "chaser"
+        if self.wave < 4:
+            return random.choice(("chaser", "runner"))
+        if self.wave < 6:
+            return random.choice(("chaser", "runner", "shooter", "bomber"))
+        return random.choices(
+            ("chaser", "runner", "shooter", "brute", "bomber"),
+            weights=(4, 3, 2, 1, 2),
+            k=1
+        )[0]
+
+    def spawn_enemy(self, kind=None):
+        if len(self.enemies) >= 30 and kind != "boss":
+            return
+
+        x, y = self.world.random_open_position(
+            center=(self.player.x, self.player.y), minimum_distance=360
+        )
+        if kind is None:
+            kind = self.choose_enemy_type()
+
+        enemy = Enemy(x, y, kind, self.wave)
+        enemy.health *= self.difficulty_scale
+        enemy.max_health *= self.difficulty_scale
+        enemy.damage *= self.difficulty_scale
+        self.enemies.append(enemy)
+
+    def spawn_boss(self):
+        self.spawn_enemy("boss")
+        self.boss_created = True
+        self.show_message("A CAVERN GUARDIAN HAS ARRIVED!", 3)
+
+    def enemy_died(self, enemy):
+        self.kills += 1
+
+        # Consecutive kills increase the score bonus for a short time.
+        self.combo += 1
+        self.combo_timer = 3.0
+        multiplier = min(3.0, 1.0 + (self.combo - 1) * 0.1)
+        self.score += int((10 + self.wave * 2) * multiplier)
+
+        # Bosses give more energy than normal enemies.
+        if enemy.is_boss:
+            self.player.nova_charge = min(100, self.player.nova_charge + 35)
+        else:
+            self.player.nova_charge = min(100, self.player.nova_charge + 12)
+
+        self.add_particle(enemy.x, enemy.y, enemy.color, 14, 190)
+        self.add_float(enemy.x, enemy.y - enemy.radius, "+" + str(enemy.xp_value), CYAN)
+        self.pickups.append(Pickup(enemy.x, enemy.y, "xp", enemy.xp_value))
+
+        if random.random() < 0.08 and not enemy.is_boss:
+            self.pickups.append(Pickup(enemy.x + 10, enemy.y, "health", 18))
+
+        if enemy.is_boss:
+            self.boss_defeated = True
+            self.score += 500
+            self.show_message("GUARDIAN DEFEATED!", 3)
+            if self.wave >= LAST_WAVE:
+                self.victory = True
+
+    # ------------------------------------------------------------------
+    # Player movement and shooting
+    # ------------------------------------------------------------------
+

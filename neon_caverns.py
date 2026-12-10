@@ -1206,3 +1206,334 @@ class GameModel:
             self.game_over = False
 
 
+# ============================================================================
+# PART B - INTERFACE AND DRAWING
+# ============================================================================
+
+
+class GameRenderer:
+    """Draws the world, player, enemies and menus on a Tkinter canvas.
+
+    Keeping all drawing in this class means the game rules above do not need
+    to know anything about Tkinter. That also makes the logic easier to test.
+    """
+
+    def __init__(self, canvas):
+        self.canvas = canvas
+        self.camera_x = WORLD_WIDTH / 2
+        self.camera_y = WORLD_HEIGHT / 2
+        self.background_dots = []
+        self.make_background_dots()
+
+    def make_background_dots(self):
+        random.seed(7)
+        for _ in range(180):
+            self.background_dots.append((
+                random.randint(0, WORLD_WIDTH),
+                random.randint(0, WORLD_HEIGHT),
+                random.choice((1, 2, 3))
+            ))
+        random.seed()
+
+    def clear(self):
+        self.canvas.delete("all")
+
+    def text(self, x, y, value, size=14, color=TEXT, bold=False,
+             anchor="center"):
+        style = "bold" if bold else "normal"
+        self.canvas.create_text(
+            x, y, text=value, fill=color,
+            font=("Arial", size, style), anchor=anchor
+        )
+
+    def panel(self, x1, y1, x2, y2, color=PANEL, outline=BORDER):
+        self.canvas.create_rectangle(
+            x1, y1, x2, y2, fill=color, outline=outline, width=2
+        )
+
+    def draw_background(self, model):
+        self.camera_x = model.player.x
+        self.camera_y = model.player.y
+        canvas = self.canvas
+        canvas.create_rectangle(
+            0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
+            fill=BACKGROUND, outline=""
+        )
+
+        # The grid helps show that the camera moves around a larger world.
+        grid_size = 80
+        start_x = int((self.camera_x - SCREEN_WIDTH / 2) // grid_size) * grid_size
+        start_y = int((self.camera_y - SCREEN_HEIGHT / 2) // grid_size) * grid_size
+        for world_x in range(start_x, start_x + SCREEN_WIDTH + grid_size * 2, grid_size):
+            sx, _ = world_to_screen(world_x, self.camera_y, self.camera_x, self.camera_y)
+            canvas.create_line(sx, 0, sx, SCREEN_HEIGHT, fill="#0c1930")
+        for world_y in range(start_y, start_y + SCREEN_HEIGHT + grid_size * 2, grid_size):
+            _, sy = world_to_screen(self.camera_x, world_y, self.camera_x, self.camera_y)
+            canvas.create_line(0, sy, SCREEN_WIDTH, sy, fill="#0c1930")
+
+        # Some tiny stars and dots are placed in the cavern background.
+        for x, y, size in self.background_dots:
+            sx, sy = world_to_screen(x, y, self.camera_x, self.camera_y)
+            if -5 < sx < SCREEN_WIDTH + 5 and -5 < sy < SCREEN_HEIGHT + 5:
+                canvas.create_oval(
+                    sx - size, sy - size, sx + size, sy + size,
+                    fill="#172b4b", outline=""
+                )
+
+        self.draw_world_border(model)
+        self.draw_obstacles(model)
+
+    def draw_world_border(self, model):
+        left, top = world_to_screen(
+            0, 0, self.camera_x, self.camera_y
+        )
+        right, bottom = world_to_screen(
+            WORLD_WIDTH, WORLD_HEIGHT, self.camera_x, self.camera_y
+        )
+
+        self.canvas.create_rectangle(
+            left, top, right, bottom,
+            outline=BLUE, width=5
+        )
+
+        # A dark rectangle makes the thick cavern wall visible.
+        if left < 0:
+            self.canvas.create_rectangle(0, 0, min(SCREEN_WIDTH, -left), SCREEN_HEIGHT,
+                                         fill="#030610", outline="")
+        if top < 0:
+            self.canvas.create_rectangle(0, 0, SCREEN_WIDTH, min(SCREEN_HEIGHT, -top),
+                                         fill="#030610", outline="")
+
+    def draw_obstacles(self, model):
+        for obstacle in model.world.obstacles:
+            x1, y1 = world_to_screen(
+                obstacle.left, obstacle.top,
+                self.camera_x, self.camera_y
+            )
+            x2, y2 = world_to_screen(
+                obstacle.right, obstacle.bottom,
+                self.camera_x, self.camera_y
+            )
+            if x2 < -10 or x1 > SCREEN_WIDTH + 10:
+                continue
+            if y2 < -10 or y1 > SCREEN_HEIGHT + 10:
+                continue
+
+            self.canvas.create_rectangle(
+                x1 + 5, y1 + 7, x2 + 5, y2 + 7,
+                fill="#030711", outline=""
+            )
+            self.canvas.create_rectangle(
+                x1, y1, x2, y2,
+                fill=obstacle.color,
+                outline=obstacle.highlight,
+                width=2
+            )
+            self.canvas.create_line(
+                x1 + 8, y1 + 5, x2 - 8, y1 + 5,
+                fill=obstacle.highlight, width=2
+            )
+
+    def draw_barrels(self, model):
+        for barrel in model.barrels:
+            if barrel.dead:
+                continue
+            x, y = world_to_screen(
+                barrel.x, barrel.y, self.camera_x, self.camera_y
+            )
+            color = WHITE if barrel.flash > 0 else ORANGE
+            radius = barrel.radius
+            self.canvas.create_rectangle(
+                x - radius, y - radius,
+                x + radius, y + radius,
+                fill="#47251d", outline=color, width=2
+            )
+            self.canvas.create_line(
+                x - radius + 4, y, x + radius - 4, y,
+                fill=ORANGE, width=3
+            )
+            self.canvas.create_text(
+                x, y - 1, text="!", fill=WHITE,
+                font=("Arial", 12, "bold")
+            )
+            if barrel.health < 35:
+                draw_bar(
+                    self.canvas, x - 17, y - 25, 34, 4,
+                    barrel.health, 35, ORANGE
+                )
+
+    def draw_floating_texts(self, model):
+        for item in model.floating_texts:
+            x, y = world_to_screen(
+                item.x, item.y, self.camera_x, self.camera_y
+            )
+            self.text(x, y, item.message, 9, item.color, True)
+
+    def draw_particles(self, model):
+        for particle in model.particles:
+            x, y = world_to_screen(
+                particle.x, particle.y,
+                self.camera_x, self.camera_y
+            )
+            size = particle.size * max(0.2, particle.life / particle.max_life)
+            self.canvas.create_oval(
+                x - size, y - size, x + size, y + size,
+                fill=particle.color, outline=""
+            )
+
+    def draw_shockwaves(self, model):
+        for wave in model.shockwaves:
+            x, y = world_to_screen(
+                wave[0], wave[1], self.camera_x, self.camera_y
+            )
+            radius = wave[2]
+            self.canvas.create_oval(
+                x - radius, y - radius,
+                x + radius, y + radius,
+                outline=CYAN, width=3
+            )
+
+    def draw_pickups(self, model):
+        for pickup in model.pickups:
+            x, y = world_to_screen(
+                pickup.x, pickup.y,
+                self.camera_x, self.camera_y
+            )
+            pulse = math.sin(pickup.phase) * 2
+            r = pickup.radius + pulse
+            self.canvas.create_oval(
+                x - r - 3, y - r - 3,
+                x + r + 3, y + r + 3,
+                outline=pickup.color, width=1
+            )
+            self.canvas.create_oval(
+                x - r, y - r, x + r, y + r,
+                fill=pickup.color, outline=""
+            )
+
+    def draw_projectiles(self, model):
+        for projectile in model.projectiles:
+            x, y = world_to_screen(
+                projectile.x, projectile.y,
+                self.camera_x, self.camera_y
+            )
+            r = projectile.radius
+            self.canvas.create_oval(
+                x - r - 2, y - r - 2,
+                x + r + 2, y + r + 2,
+                fill=projectile.color, outline=""
+            )
+            self.canvas.create_oval(
+                x - r / 2, y - r / 2,
+                x + r / 2, y + r / 2,
+                fill=WHITE, outline=""
+            )
+
+    def draw_enemy(self, enemy):
+        x, y = world_to_screen(
+            enemy.x, enemy.y, self.camera_x, self.camera_y
+        )
+        r = enemy.radius
+        color = WHITE if enemy.flash > 0 else enemy.color
+
+        if enemy.kind == "runner":
+            self.canvas.create_polygon(
+                x, y - r - 2,
+                x + r, y,
+                x, y + r + 2,
+                x - r, y,
+                fill=color, outline=WHITE, width=1
+            )
+        elif enemy.kind == "shooter":
+            self.canvas.create_rectangle(
+                x - r, y - r, x + r, y + r,
+                fill=color, outline=WHITE, width=1
+            )
+        elif enemy.kind == "bomber":
+            self.canvas.create_polygon(
+                x, y - r - 3,
+                x + r + 3, y,
+                x, y + r + 3,
+                x - r - 3, y,
+                fill=color, outline=WHITE, width=2
+            )
+            self.canvas.create_oval(
+                x - 3, y - 3, x + 3, y + 3,
+                fill=WHITE, outline=""
+            )
+        elif enemy.kind == "brute":
+            self.canvas.create_polygon(
+                x - r, y - r / 2,
+                x - r / 2, y - r,
+                x + r / 2, y - r,
+                x + r, y - r / 2,
+                x + r, y + r / 2,
+                x + r / 2, y + r,
+                x - r / 2, y + r,
+                x - r, y + r / 2,
+                fill=color, outline=WHITE, width=2
+            )
+        elif enemy.kind == "boss":
+            self.canvas.create_oval(
+                x - r - 7, y - r - 7,
+                x + r + 7, y + r + 7,
+                outline=GOLD, width=3
+            )
+            self.canvas.create_oval(
+                x - r, y - r, x + r, y + r,
+                fill=color, outline=WHITE, width=2
+            )
+            self.canvas.create_text(
+                x, y, text="W", fill=BACKGROUND,
+                font=("Arial", 20, "bold")
+            )
+        else:
+            self.canvas.create_oval(
+                x - r, y - r, x + r, y + r,
+                fill=color, outline=WHITE, width=1
+            )
+
+        # A small health bar appears after the enemy is damaged.
+        if enemy.health < enemy.max_health:
+            bar_width = max(25, r * 2)
+            draw_bar(
+                self.canvas,
+                x - bar_width / 2, y - r - 10,
+                bar_width, 5,
+                enemy.health, enemy.max_health,
+                RED
+            )
+
+    def draw_enemies(self, model):
+        for enemy in model.enemies:
+            self.draw_enemy(enemy)
+
+    def draw_player(self, model):
+        player = model.player
+        x, y = world_to_screen(
+            player.x, player.y, self.camera_x, self.camera_y
+        )
+
+        if player.invulnerable > 0 and int(player.invulnerable * 15) % 2 == 0:
+            color = WHITE
+        else:
+            color = CYAN
+
+        # The triangle points in the direction of the mouse.
+        angle = player.facing
+        points = []
+        for offset, radius in ((0, 21), (2.45, 15), (-2.45, 15)):
+            a = angle + offset
+            points.extend((
+                x + math.cos(a) * radius,
+                y + math.sin(a) * radius
+            ))
+
+        self.canvas.create_oval(
+            x - 22, y - 22, x + 22, y + 22,
+            outline="#1f8fae", width=2
+        )
+        self.canvas.create_polygon(
+            points, fill=color, outline=WHITE, width=2
+        )
+

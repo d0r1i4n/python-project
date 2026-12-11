@@ -1537,3 +1537,232 @@ class GameRenderer:
             points, fill=color, outline=WHITE, width=2
         )
 
+    def draw_hud(self, model):
+        player = model.player
+        self.panel(15, 14, 270, 116, color="#0b1429")
+        self.text(28, 27, "NEON CAVERNS", 12, CYAN, True, "w")
+        self.text(28, 51, f"HP  {int(player.health)} / {int(player.max_health)}",
+                  10, TEXT, True, "w")
+        draw_bar(
+            self.canvas, 28, 62, 225, 12,
+            player.health, player.max_health, GREEN
+        )
+        self.text(28, 87, f"LVL {player.level}", 10, TEXT, True, "w")
+        draw_bar(
+            self.canvas, 83, 82, 170, 10,
+            player.xp, player.next_xp, CYAN
+        )
+        self.text(28, 103, "NOVA", 8, PURPLE, True, "w")
+        draw_bar(
+            self.canvas, 75, 99, 178, 8,
+            player.nova_charge, 100, PURPLE
+        )
+
+        self.panel(760, 14, 945, 108, color="#0b1429")
+        self.text(775, 28, f"WAVE {model.wave}", 13, GOLD, True, "w")
+        self.text(775, 52, f"SCORE  {model.score}", 11, TEXT, True, "w")
+        self.text(775, 73, f"KILLS  {model.kills}", 11, TEXT, True, "w")
+        self.text(775, 91, format_time(model.elapsed), 10, MUTED, False, "w")
+        if model.combo > 1:
+            self.text(875, 91, f"x{model.combo} COMBO", 9, GOLD, True, "e")
+
+        boss = None
+        for enemy in model.enemies:
+            if enemy.is_boss:
+                boss = enemy
+                break
+        if boss is not None:
+            self.panel(250, 16, 710, 57, color="#180e21", outline=PURPLE)
+            self.text(480, 27, "CAVERN GUARDIAN", 10, GOLD, True)
+            draw_bar(
+                self.canvas, 265, 38, 430, 10,
+                boss.health, boss.max_health, RED
+            )
+
+        if model.message_time > 0 and model.message:
+            self.text(
+                SCREEN_WIDTH / 2, 90, model.message,
+                17, GOLD, True
+            )
+
+    def draw_minimap(self, model):
+        """A small map showing the player and nearby enemies."""
+        map_x = 790
+        map_y = 500
+        map_width = 150
+        map_height = 105
+        self.canvas.create_rectangle(
+            map_x, map_y, map_x + map_width, map_y + map_height,
+            fill="#081126", outline=BORDER, width=2
+        )
+
+        scale_x = map_width / WORLD_WIDTH
+        scale_y = map_height / WORLD_HEIGHT
+
+        # Rocks are very small on the map, but still help show the layout.
+        for obstacle in model.world.obstacles:
+            x1 = map_x + obstacle.left * scale_x
+            y1 = map_y + obstacle.top * scale_y
+            x2 = map_x + obstacle.right * scale_x
+            y2 = map_y + obstacle.bottom * scale_y
+            self.canvas.create_rectangle(
+                x1, y1, x2, y2, fill="#263b5d", outline=""
+            )
+
+        for enemy in model.enemies:
+            ex = map_x + enemy.x * scale_x
+            ey = map_y + enemy.y * scale_y
+            color = GOLD if enemy.is_boss else RED
+            size = 3 if enemy.is_boss else 2
+            self.canvas.create_oval(
+                ex - size, ey - size, ex + size, ey + size,
+                fill=color, outline=""
+            )
+
+        px = map_x + model.player.x * scale_x
+        py = map_y + model.player.y * scale_y
+        self.canvas.create_oval(
+            px - 3, py - 3, px + 3, py + 3,
+            fill=CYAN, outline=WHITE
+        )
+
+    def draw_crosshair(self, mouse_x, mouse_y):
+        size = 8
+        self.canvas.create_oval(
+            mouse_x - size, mouse_y - size,
+            mouse_x + size, mouse_y + size,
+            outline=CYAN, width=1
+        )
+        self.canvas.create_line(
+            mouse_x - 13, mouse_y, mouse_x - 4, mouse_y,
+            fill=CYAN
+        )
+        self.canvas.create_line(
+            mouse_x + 4, mouse_y, mouse_x + 13, mouse_y,
+            fill=CYAN
+        )
+        self.canvas.create_line(
+            mouse_x, mouse_y - 13, mouse_x, mouse_y - 4,
+            fill=CYAN
+        )
+        self.canvas.create_line(
+            mouse_x, mouse_y + 4, mouse_x, mouse_y + 13,
+            fill=CYAN
+        )
+
+    def draw_game(self, model, mouse_x, mouse_y):
+        self.clear()
+        self.draw_background(model)
+        self.draw_barrels(model)
+        self.draw_pickups(model)
+        self.draw_projectiles(model)
+        self.draw_enemies(model)
+        self.draw_particles(model)
+        self.draw_floating_texts(model)
+        self.draw_shockwaves(model)
+        self.draw_player(model)
+        self.draw_hud(model)
+        self.draw_minimap(model)
+        self.draw_crosshair(mouse_x, mouse_y)
+
+    # ------------------------------------------------------------------
+    # Menu drawing
+    # ------------------------------------------------------------------
+
+    def draw_title(self, best_score, best_wave, difficulty):
+        self.clear()
+        self.canvas.create_rectangle(
+            0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
+            fill=BACKGROUND, outline=""
+        )
+
+        # Decorative rings behind the title.
+        center_x = SCREEN_WIDTH / 2
+        center_y = 220
+        for radius, color, width in (
+            (125, "#123d5a", 2),
+            (105, "#17536c", 2),
+            (80, "#1b7183", 1),
+        ):
+            self.canvas.create_oval(
+                center_x - radius, center_y - radius,
+                center_x + radius, center_y + radius,
+                outline=color, width=width
+            )
+
+        self.text(center_x, 190, "NEON", 54, CYAN, True)
+        self.text(center_x, 250, "CAVERNS", 46, PINK, True)
+        self.text(center_x, 315, "SURVIVE THE DEPTHS", 14, MUTED, True)
+
+        self.panel(315, 365, 645, 430, color=PANEL_LIGHT, outline=CYAN)
+        self.text(center_x, 397, "PRESS ENTER TO START", 18, WHITE, True)
+        self.text(center_x, 455, "WASD / ARROWS  -  MOVE", 11, MUTED)
+        self.text(center_x, 480, "MOUSE  -  AIM     LEFT CLICK  -  SHOOT", 11, MUTED)
+        self.text(center_x, 505, "SPACE  -  DASH     Q  -  NOVA     ESC  -  PAUSE", 11, MUTED)
+        self.text(center_x, 535, "SHOOT THE ORANGE BARRELS TO DAMAGE GROUPS OF ENEMIES", 9, ORANGE)
+
+        self.text(25, 600, f"BEST SCORE: {best_score}", 10, GOLD, True, "w")
+        self.text(25, 620, f"BEST WAVE: {best_wave}", 10, GOLD, True, "w")
+        self.text(935, 610, "DIFFICULTY", 9, MUTED, True, "e")
+        self.text(935, 628, difficulty.upper() + "  (1 / 2 / 3)", 10, CYAN, True, "e")
+        self.text(935, 20, "v" + VERSION, 9, DIM, False, "e")
+
+    def draw_pause(self):
+        self.canvas.create_rectangle(
+            0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
+            fill="#030712", stipple="gray50", outline=""
+        )
+        self.panel(300, 210, 660, 430, color=PANEL, outline=CYAN)
+        self.text(480, 265, "PAUSED", 34, CYAN, True)
+        self.text(480, 330, "PRESS P OR ESC TO CONTINUE", 12, TEXT)
+        self.text(480, 365, "PRESS M TO RETURN TO MENU", 12, MUTED)
+
+    def draw_upgrade_screen(self, model):
+        self.canvas.create_rectangle(
+            0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
+            fill="#030712", stipple="gray50", outline=""
+        )
+        self.text(480, 125, "LEVEL UP!", 35, GOLD, True)
+        self.text(480, 170, "CHOOSE ONE UPGRADE", 13, MUTED, True)
+
+        positions = (145, 355, 565)
+        for index, upgrade in enumerate(model.upgrade_choices):
+            x = positions[index]
+            self.panel(
+                x, 235, x + 180, 420,
+                color=PANEL_LIGHT,
+                outline=(CYAN, PURPLE, PINK)[index]
+            )
+            self.text(x + 90, 285, str(index + 1), 28, GOLD, True)
+            self.text(x + 90, 330, upgrade["name"], 13, WHITE, True)
+            self.text(
+                x + 90, 370, upgrade["description"],
+                10, MUTED
+            )
+            self.text(x + 90, 395, "CLICK OR PRESS " + str(index + 1), 8, CYAN)
+
+    def draw_end_screen(self, model, victory=False):
+        self.clear()
+        self.canvas.create_rectangle(
+            0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
+            fill=BACKGROUND, outline=""
+        )
+        if victory:
+            title = "CAVERN CLEARED!"
+            color = GOLD
+            subtitle = "THE PRISM CORE IS SAFE."
+        else:
+            title = "RUN OVER"
+            color = RED
+            subtitle = "THE CAVERNS HAVE CLAIMED ANOTHER EXPLORER."
+
+        self.text(480, 170, title, 38, color, True)
+        self.text(480, 225, subtitle, 12, MUTED)
+        self.panel(310, 280, 650, 440, color=PANEL)
+        self.text(480, 320, f"SCORE: {model.score}", 20, WHITE, True)
+        self.text(480, 360, f"WAVE REACHED: {model.wave}", 14, GOLD, True)
+        self.text(480, 395, f"ENEMIES DEFEATED: {model.kills}", 12, MUTED)
+        self.text(480, 480, "PRESS ENTER TO PLAY AGAIN", 13, CYAN, True)
+        self.text(480, 515, "PRESS ESC TO RETURN TO THE TITLE SCREEN", 10, MUTED)
+
+

@@ -1766,3 +1766,250 @@ class GameRenderer:
         self.text(480, 515, "PRESS ESC TO RETURN TO THE TITLE SCREEN", 10, MUTED)
 
 
+# ============================================================================
+# PART B - INPUT, GAME FLOW AND WINDOW SETUP
+# ============================================================================
+
+
+class GameApp:
+    """Connects the interface to the game model."""
+
+    def __init__(self, root):
+        self.root = root
+        self.root.title(TITLE)
+        self.root.resizable(False, False)
+        self.root.configure(bg=BACKGROUND)
+
+        self.canvas = tk.Canvas(
+            root,
+            width=SCREEN_WIDTH,
+            height=SCREEN_HEIGHT,
+            bg=BACKGROUND,
+            highlightthickness=0
+        )
+        self.canvas.pack()
+
+        self.renderer = GameRenderer(self.canvas)
+        self.save_data = SaveData()
+        self.model = None
+
+        self.screen = "title"
+        self.difficulty = "normal"
+        self.difficulties = ("easy", "normal", "hard")
+
+        self.keys = set()
+        self.mouse_x = SCREEN_WIDTH / 2
+        self.mouse_y = SCREEN_HEIGHT / 2
+        self.mouse_down = False
+
+        self.last_time = time.perf_counter()
+        self.running = True
+
+        self.bind_events()
+        self.loop()
+
+    # ------------------------------------------------------------------
+    # Event bindings
+    # ------------------------------------------------------------------
+
+    def bind_events(self):
+        self.root.bind("<KeyPress>", self.on_key_down)
+        self.root.bind("<KeyRelease>", self.on_key_up)
+        self.root.bind("<Motion>", self.on_mouse_move)
+        self.root.bind("<ButtonPress-1>", self.on_mouse_down)
+        self.root.bind("<ButtonRelease-1>", self.on_mouse_up)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.canvas.focus_set()
+
+    def on_key_down(self, event):
+        key = event.keysym.lower()
+        self.keys.add(key)
+
+        if self.screen == "title":
+            if key in ("return", "enter"):
+                self.start_game()
+            elif key in ("1", "2", "3"):
+                self.difficulty = self.difficulties[int(key) - 1]
+
+        elif self.screen == "playing":
+            if key in ("escape", "p"):
+                self.pause_game()
+            elif key == "q" and self.model:
+                self.model.activate_nova()
+            elif key in ("1", "2", "3") and self.model and self.model.level_up:
+                self.model.choose_upgrade(int(key) - 1)
+                if not self.model.level_up:
+                    self.screen = "playing"
+
+        elif self.screen == "paused":
+            if key in ("escape", "p", "return"):
+                self.resume_game()
+            elif key == "m":
+                self.return_to_title()
+
+        elif self.screen in ("gameover", "victory"):
+            if key in ("return", "enter"):
+                self.start_game()
+            elif key == "escape":
+                self.return_to_title()
+
+        elif self.screen == "upgrade":
+            if key in ("1", "2", "3") and self.model:
+                self.model.choose_upgrade(int(key) - 1)
+                if not self.model.level_up:
+                    self.screen = "playing"
+
+    def on_key_up(self, event):
+        key = event.keysym.lower()
+        self.keys.discard(key)
+
+    def on_mouse_move(self, event):
+        self.mouse_x = event.x
+        self.mouse_y = event.y
+
+    def on_mouse_down(self, event):
+        self.mouse_x = event.x
+        self.mouse_y = event.y
+        self.mouse_down = True
+
+        if self.screen == "title":
+            self.start_game()
+        elif self.screen == "upgrade" and self.model:
+            index = self.upgrade_card_at(event.x, event.y)
+            if index is not None:
+                self.model.choose_upgrade(index)
+                if not self.model.level_up:
+                    self.screen = "playing"
+
+    def on_mouse_up(self, event):
+        self.mouse_down = False
+
+    def upgrade_card_at(self, x, y):
+        if not 235 <= y <= 420:
+            return None
+        cards = ((145, 325), (355, 535), (565, 745))
+        for index, (left, right) in enumerate(cards):
+            if left <= x <= right:
+                return index
+        return None
+
+    # ------------------------------------------------------------------
+    # Changing screens
+    # ------------------------------------------------------------------
+
+    def start_game(self):
+        self.model = GameModel(self.difficulty)
+        self.screen = "playing"
+        self.keys.clear()
+        self.mouse_down = False
+        self.last_time = time.perf_counter()
+
+    def pause_game(self):
+        if self.model is None or self.model.level_up:
+            return
+        self.screen = "paused"
+        self.model.paused = True
+        self.mouse_down = False
+
+    def resume_game(self):
+        if self.model:
+            self.model.paused = False
+        self.screen = "playing"
+        self.last_time = time.perf_counter()
+
+    def return_to_title(self):
+        if self.model:
+            self.save_data.update_record(self.model.score, self.model.wave)
+        self.model = None
+        self.screen = "title"
+        self.keys.clear()
+        self.mouse_down = False
+
+    # ------------------------------------------------------------------
+    # Camera coordinates and update loop
+    # ------------------------------------------------------------------
+
+    def mouse_world_position(self):
+        if self.model is None:
+            return 0, 0
+        world_x = self.mouse_x + self.model.player.x - SCREEN_WIDTH / 2
+        world_y = self.mouse_y + self.model.player.y - SCREEN_HEIGHT / 2
+        return world_x, world_y
+
+    def update_game(self, dt):
+        if self.model is None:
+            return
+
+        aim_x, aim_y = self.mouse_world_position()
+        self.model.update(
+            dt,
+            self.keys,
+            aim_x,
+            aim_y,
+            self.mouse_down
+        )
+
+        if self.model.level_up:
+            self.screen = "upgrade"
+        elif self.model.victory:
+            self.screen = "victory"
+            self.save_data.update_record(self.model.score, self.model.wave)
+        elif self.model.game_over:
+            self.screen = "gameover"
+            self.save_data.update_record(self.model.score, self.model.wave)
+
+    def loop(self):
+        if not self.running:
+            return
+
+        now = time.perf_counter()
+        dt = min(now - self.last_time, 0.05)
+        self.last_time = now
+
+        if self.screen == "playing":
+            self.update_game(dt)
+
+        self.draw()
+        self.root.after(int(FRAME_TIME * 1000), self.loop)
+
+    # ------------------------------------------------------------------
+    # Drawing the current screen
+    # ------------------------------------------------------------------
+
+    def draw(self):
+        if self.screen == "title":
+            self.renderer.draw_title(
+                self.save_data.best_score,
+                self.save_data.best_wave,
+                self.difficulty
+            )
+            return
+
+        if self.model is None:
+            return
+
+        if self.screen in ("playing", "paused", "upgrade"):
+            self.renderer.draw_game(
+                self.model, self.mouse_x, self.mouse_y
+            )
+
+        if self.screen == "paused":
+            self.renderer.draw_pause()
+        elif self.screen == "upgrade":
+            self.renderer.draw_upgrade_screen(self.model)
+        elif self.screen == "gameover":
+            self.renderer.draw_end_screen(self.model, False)
+        elif self.screen == "victory":
+            self.renderer.draw_end_screen(self.model, True)
+
+    # ------------------------------------------------------------------
+    # Closing the application
+    # ------------------------------------------------------------------
+
+    def close(self):
+        self.running = False
+        if self.model:
+            self.save_data.update_record(self.model.score, self.model.wave)
+        self.root.destroy()
+
+

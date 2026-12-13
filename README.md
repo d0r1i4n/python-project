@@ -49,9 +49,7 @@ Dupa pornire, jocul afiseaza meniul principal. De acolo se poate selecta dificul
 
 Jocul salveaza automat cel mai bun scor si cel mai avansat val intr-un fisier local numit `.neon_caverns_simple_save.json`, in directorul utilizatorului.
 
-## Contributia membrilor echipei
-
-Contributiile sunt prezentate pe baza commit-urilor din repository, astfel incat impartirea sa corespunda istoricului real al proiectului.
+## Contributia noastra
 
 Membrul 1 - Ionescu Ioan-Dorian:
 - Configurarea initiala a proiectului si realizarea functiilor auxiliare folosite in mai multe parti ale jocului.
@@ -64,9 +62,9 @@ Membrul 2 - Botezatu Marius:
 - Implementarea HUD-ului, a minimap-ului, a ecranului principal, a ecranelor de upgrade si a celor de final.
 - Configurarea ferestrei, gestionarea evenimentelor de tastatura si mouse, tranzitiile dintre ecrane si functionalitatile de pauza/reluare.
 
-Cei doi membri au contribuit la dezvoltarea incrementala a jocului, iar commit-urile au fost realizate separat in repository pentru a evidentia evolutia proiectului si responsabilitatile fiecaruia.
+Noi am contribuit la dezvoltarea incrementala a jocului, iar commit-urile au fost realizate separat in repository pentru a evidentia evolutia proiectului si responsabilitatile fiecaruia.
 
-## Dificultati intampinate si rezolvarea lor
+## Dificultati intampinate si cum le-am rezolvat
 
 Una dintre dificultatile principale a fost realizarea interfetei in Tkinter. Spre deosebire de un joc construit cu un motor dedicat, elementele grafice trebuie desenate si actualizate manual pe un Canvas. Am organizat desenarea in metode separate, grupate intr-o clasa dedicata, pentru a putea modifica mai usor fiecare element si pentru a pastra logica jocului separata de partea vizuala.
 

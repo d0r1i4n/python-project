@@ -1,6 +1,6 @@
 import unittest
 
-from neon_caverns_simplified import (
+from neon_caverns import (
     clamp,
     circle_hits_rectangle,
     distance,
